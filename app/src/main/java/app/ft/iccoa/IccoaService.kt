@@ -657,9 +657,13 @@ class IccoaService : Service() {
         val note = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_tile_ft)
             .setContentTitle(Lang.str(R.string.iccoa_msg_notification_title)).setContentText(Lang.str(R.string.iccoa_msg_notification_text))
             .setContentIntent(launch).setOngoing(true).build()
-        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-            (if (withProjection) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
-        startForeground(NOTIFICATION, note, type)
+        if (Build.VERSION.SDK_INT >= 29) {
+    val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+        (if (withProjection) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+    startForeground(NOTIFICATION, note, type)
+} else {
+    startForeground(NOTIFICATION, note)
+}
         foregroundMode = withProjection
     }
 
