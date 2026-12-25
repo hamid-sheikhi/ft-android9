@@ -3427,20 +3427,20 @@ private fun watchHeat() {
         usbWatch = null
         usbAsk?.let { runCatching { unregisterReceiver(it) } }
         usbAsk = null
-        testCableServer?.let { runCatching { it.close() } }
-        if (Build.VERSION.SDK_INT >= 29) {
-    val listener = heatListener as? PowerManager.OnThermalStatusChangedListener
-    if (listener != null) {
-        runCatching { getSystemService(PowerManager::class.java)?.removeThermalStatusListener(listener) }
-    }
-}
+       testCableServer?.let { runCatching { it.close() } }
+        testCableServer = null
         testCable?.cancel()
         testCable = null
         progressJob?.cancel()
         CarPlayer.onTrack = null
         CarPlayer.onBreak = null
         CarAudioBus.onBreak = null
-        runCatching { getSystemService(PowerManager::class.java)?.removeThermalStatusListener(heatListener) }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val listener = heatListener as? PowerManager.OnThermalStatusChangedListener
+            if (listener != null) {
+                runCatching { getSystemService(PowerManager::class.java)?.removeThermalStatusListener(listener) }
+            }
+        }
         scope.cancel()
         writer?.interrupt()
         writer = null
