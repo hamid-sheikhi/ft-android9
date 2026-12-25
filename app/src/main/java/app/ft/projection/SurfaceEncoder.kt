@@ -243,6 +243,12 @@ class SurfaceEncoder(
      * collapsed, hardware first) with its [directLadder]. Attempts identical to a capability-approved
      * candidate in [tried] are left out, since that exact configuration was already tried.
      */
+   private fun MediaCodecInfo.isHardwareCompat(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 29) isHardwareAccelerated
+        else !name.startsWith("OMX.google.", ignoreCase = true) && !name.startsWith("c2.android.", ignoreCase = true)
+
+    private fun MediaCodecInfo.canonicalNameCompat(): String =
+        if (android.os.Build.VERSION.SDK_INT >= 29) canonicalName else name
     private fun directAttempts(tried: List<Candidate>, triedSize: Pair<Int, Int>, triedMode: Int?): List<DirectAttempt> = runCatching {
         val infos = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
