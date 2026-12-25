@@ -157,7 +157,7 @@ class AudioCapture internal constructor(
             AudioAttributes.USAGE_GAME,
             AudioAttributes.USAGE_UNKNOWN
         )
-
+        @androidx.annotation.RequiresApi(29)
         private fun buildRecord(projection: MediaProjection): AudioRecord {
             val builder = AudioPlaybackCaptureConfiguration.Builder(projection)
             capturableUsages.forEach(builder::addMatchingUsage)
