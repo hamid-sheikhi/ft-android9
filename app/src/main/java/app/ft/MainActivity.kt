@@ -224,8 +224,10 @@ open class MainActivity : ComponentActivity() {
         val clear = android.graphics.Color.TRANSPARENT
         val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-        window.isNavigationBarContrastEnforced = false
-        window.isStatusBarContrastEnforced = false
+      if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
     }
 
     override fun onResume() {
