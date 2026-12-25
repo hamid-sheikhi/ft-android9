@@ -541,7 +541,7 @@ class IccoaService : Service() {
         val battery = getSystemService(BatteryManager::class.java)
         val capacity = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         val charging = battery?.isCharging == true
-        val thermal = getSystemService(PowerManager::class.java)?.currentThermalStatus ?: 0
+       val thermal = if (Build.VERSION.SDK_INT >= 29) getSystemService(PowerManager::class.java)?.currentThermalStatus ?: 0 else 0
         return ProtoWriter().bool(2, locked).bool(4, voice)
             .bool(5, capacity in 0..15 && !charging)
             .bool(6, thermal >= PowerManager.THERMAL_STATUS_SEVERE).toByteArray()
