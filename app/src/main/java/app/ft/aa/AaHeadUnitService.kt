@@ -176,23 +176,27 @@ class AaHeadUnitService : Service() {
     }
 
     private fun foreground(text: String) {
-        val note = notification(text)
-        val canRecord = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (canRecord) {
-            val withMic = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            // Starting with MICROPHONE type fails when launched from background on newer Android
-            // versions; fall back to CONNECTED_DEVICE alone and mark micReady=false.
-            if (runCatching { startForeground(NOTIFICATION_ID, note, withMic) }.isSuccess) {
-                micReady = true
-                return
-            }
-        }
+    val note = notification(text)
+    if (android.os.Build.VERSION.SDK_INT < 29) {
         micReady = false
-        runCatching { startForeground(NOTIFICATION_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
-            .onFailure { DiagLog.w(tag, "Could not promote Android Auto head-unit service to foreground | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
+        runCatching { startForeground(NOTIFICATION_ID, note) }
+            .onFailure { DiagLog.w(tag, "Could not promote service to foreground | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
+        return
     }
+    val canRecord = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (canRecord) {
+        val withMic = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (runCatching { startForeground(NOTIFICATION_ID, note, withMic) }.isSuccess) {
+            micReady = true
+            return
+        }
+    }
+    micReady = false
+    runCatching { startForeground(NOTIFICATION_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
+        .onFailure { DiagLog.w(tag, "Could not promote Android Auto head-unit service to foreground | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
+}
 
     /** Starts the TCP listener, optional Bluetooth wireless advertiser, and local AA self-server dialer. */
     private fun listen(bluetooth: Boolean) {
