@@ -44,6 +44,10 @@ class AudioCapture internal constructor(
      */
     @Synchronized
     fun start(projection: MediaProjection): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+    DiagLog.i(tag, "System playback audio capture requires Android 10+; skipping (use Bluetooth audio)")
+    return false
+}
         stop()
         var owner: Capture? = null
         return try {
