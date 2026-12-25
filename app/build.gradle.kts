@@ -36,7 +36,7 @@ android {
 
     defaultConfig {
         applicationId = "app.ft"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 36
         versionCode = 231
         versionName = "4.2.4"
