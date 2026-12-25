@@ -1029,11 +1029,15 @@ class CarLifeService : Service() {
         if (keepMicrophone) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         val built = notification(text())
         val fallback = type and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE.inv()
-        runCatching { startForeground(NOTIFICATION_ID, built, type) }
-            .onFailure { t ->
-                DiagLog.w(tag, "Android refused foreground service type, retrying without microphone type | refusedType=$type(${foregroundTypeName(type)}) fallbackType=$fallback(${foregroundTypeName(fallback)}) error=${t.javaClass.simpleName} message=${t.message ?: "none"}")
-                runCatching { startForeground(NOTIFICATION_ID, built, fallback) }
-            }
+        if (Build.VERSION.SDK_INT >= 29) {
+    runCatching { startForeground(NOTIFICATION_ID, built, type) }
+        .onFailure { t ->
+            DiagLog.w(tag, "Android refused foreground service type, retrying without microphone type | refusedType=$type(${foregroundTypeName(type)}) fallbackType=$fallback(${foregroundTypeName(fallback)}) error=${t.javaClass.simpleName} message=${t.message ?: "none"}")
+            runCatching { startForeground(NOTIFICATION_ID, built, fallback) }
+        }
+} else {
+    runCatching { startForeground(NOTIFICATION_ID, built) }
+}
         awake()
         _state.update { it.copy(running = true, ip = NetUtil.localIpv4()) }
     }
