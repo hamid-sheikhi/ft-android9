@@ -81,7 +81,8 @@ object DiagSnapshot {
         })
         add(line("power") {
             val pm = c.getSystemService(PowerManager::class.java)
-            "saver=${pm.isPowerSaveMode} thermal=${pm.currentThermalStatus} idle=${pm.isDeviceIdleMode} interactive=${pm.isInteractive}"
+        val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) pm.currentThermalStatus else -1
+"saver=${pm.isPowerSaveMode} thermal=$thermal idle=${pm.isDeviceIdleMode} interactive=${pm.isInteractive}"
         })
         add(line("displays") {
             c.getSystemService(DisplayManager::class.java).displays.joinToString(" | ") { d ->
