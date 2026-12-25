@@ -208,6 +208,13 @@ class SurfaceEncoder(
         val baseline: Boolean
     )
 
+    private fun MediaCodecInfo.isHardwareCompat(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 29) isHardwareAccelerated
+        else !name.startsWith("OMX.google.", ignoreCase = true) && !name.startsWith("c2.android.", ignoreCase = true)
+
+    private fun MediaCodecInfo.canonicalNameCompat(): String =
+        if (android.os.Build.VERSION.SDK_INT >= 29) canonicalName else name
+
     /** Configures and starts one last-resort [attempt]; returns false once a rejected codec has been released. */
     private fun startDirect(attempt: DirectAttempt, index: Int, h: Handler): Boolean {
         val modeLabel = bitrateModeLabel(attempt.bitrateMode)
@@ -243,22 +250,16 @@ class SurfaceEncoder(
      * collapsed, hardware first) with its [directLadder]. Attempts identical to a capability-approved
      * candidate in [tried] are left out, since that exact configuration was already tried.
      */
-   private fun MediaCodecInfo.isHardwareCompat(): Boolean =
-        if (android.os.Build.VERSION.SDK_INT >= 29) isHardwareAccelerated
-        else !name.startsWith("OMX.google.", ignoreCase = true) && !name.startsWith("c2.android.", ignoreCase = true)
-.sortedBy { if (it.isHardwareCompat()) 0 else 1 }
-    val canonical = infos.associate { it.name to it.canonicalNameCompat() }
-        if (android.os.Build.VERSION.SDK_INT >= 29) canonicalName else name
     private fun directAttempts(tried: List<Candidate>, triedSize: Pair<Int, Int>, triedMode: Int?): List<DirectAttempt> = runCatching {
         val infos = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
-           infos.distinctBy { it.canonicalNameCompat() }.flatMap { directLadder(it) }.filterNot { it.key() in triedKeys }
-        val canonical = infos.associate { it.name to it.canonicalName }
+            .sortedBy { if (it.isHardwareCompat()) 0 else 1 }
+        val canonical = infos.associate { it.name to it.canonicalNameCompat() }
         fun DirectAttempt.key() = copy(name = canonical[name] ?: name, step = "")
         val triedKeys = tried.filterNot { it.rateHint }.map {
             DirectAttempt(it.name, "", triedSize.first, triedSize.second, bitrate, triedMode, it.label == "baseline").key()
         }.toSet()
-        infos.distinctBy { it.canonicalName }.flatMap { directLadder(it) }.filterNot { it.key() in triedKeys }
+        infos.distinctBy { it.canonicalNameCompat() }.flatMap { directLadder(it) }.filterNot { it.key() in triedKeys }
     }.onFailure {
         DiagLog.w(tag, "Failed to prepare direct encoder fallbacks; skipping them | error=${it.javaClass.simpleName}")
     }.getOrDefault(emptyList())
@@ -338,9 +339,9 @@ class SurfaceEncoder(
         val probes = mutableListOf<EncoderChoice>()
         val vbrFallback = bitrateMode == BITRATE_MODE_VBR
         val modeLabel = bitrateModeLabel(bitrateMode)
-        val infos = all.sortedBy { if (it.isHardwareAccelerated) 0 else 1 }
+        val infos = all.sortedBy { if (it.isHardwareCompat()) 0 else 1 }
             // During VBR fallback, deduplicate codec aliases by canonicalName to avoid retrying the same HW block.
-            .distinctBy { if (vbrFallback) it.canonicalName else it.name }
+            .distinctBy { if (vbrFallback) it.canonicalNameCompat() else it.name }
         for (info in infos) {
             val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.onFailure {
                 DiagLog.w(tag, "Failed to query AVC capabilities for codec; skipping | codec=${info.name} error=${it.javaClass.simpleName}")
@@ -362,17 +363,17 @@ class SurfaceEncoder(
             val heightAlignment = read("heightAlignment") { video?.heightAlignment }
             val modeSupported = when (bitrateMode) {
                 BITRATE_MODE_CBR -> cbr == true
-                BITRATE_MODE_VBR -> info.isHardwareAccelerated && vbr == true
+                BITRATE_MODE_VBR -> info.isHardwareCompat() && vbr == true
                 else -> true
             }
             val suitable = surface == true && bitrateOk == true && modeSupported
             val eligible = suitable && rate == true && (!vbrFallback || size == true)
-            val probe = allowFormatCapabilityProbe && info.isHardwareAccelerated && eligible && size == true && format == false
-            DiagLog.i(tag, "Evaluated AVC encoder capabilities | codec=${info.name} hw=${info.isHardwareAccelerated} target=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel alignment=${widthAlignment}x$heightAlignment surface=$surface size=$size sizeRate=$rate bitrateSupported=$bitrateOk cbr=$cbr vbr=$vbr format=$format probeEligible=$probe errors=${errors.joinToString(",").ifEmpty { "none" }}")
+            val probe = allowFormatCapabilityProbe && info.isHardwareCompat() && eligible && size == true && format == false
+            DiagLog.i(tag, "Evaluated AVC encoder capabilities | codec=${info.name} hw=${info.isHardwareCompat()} target=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel alignment=${widthAlignment}x$heightAlignment surface=$surface size=$size sizeRate=$rate bitrateSupported=$bitrateOk cbr=$cbr vbr=$vbr format=$format probeEligible=$probe errors=${errors.joinToString(",").ifEmpty { "none" }}")
             if (eligible && format == true) fits += EncoderChoice(info.name)
             else if (probe) probes += EncoderChoice(info.name, probe = true)
-            if (sizeCapabilities != null && suitable && info.isHardwareAccelerated && video != null) {
-                sizeCapabilities.putIfAbsent(info.canonicalName, video)
+            if (sizeCapabilities != null && suitable && info.isHardwareCompat() && video != null) {
+                sizeCapabilities.putIfAbsent(info.canonicalNameCompat(), video)
             }
         }
         if (fits.isEmpty()) DiagLog.w(tag, "No advertised AVC surface encoder matched target format | size=${width}x${height}@$fps bitrateKbps=${bitrate / 1000} bitrateMode=$modeLabel probeCandidates=${probes.size}")
