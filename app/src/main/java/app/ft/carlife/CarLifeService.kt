@@ -429,13 +429,16 @@ class CarLifeService : Service() {
     }
 
     @Volatile private var thermalCap = 0
-    private val heatListener = PowerManager.OnThermalStatusChangedListener { status -> onHeat(status) }
+    private var heatListener: Any? = null
 
-    private fun watchHeat() {
-        val pm = getSystemService(PowerManager::class.java) ?: return
-        runCatching { pm.addThermalStatusListener(mainExecutor, heatListener) }
-        onHeat(pm.currentThermalStatus)
-    }
+private fun watchHeat() {
+    if (Build.VERSION.SDK_INT < 29) return
+    val pm = getSystemService(PowerManager::class.java) ?: return
+    val listener = PowerManager.OnThermalStatusChangedListener { status -> onHeat(status) }
+    heatListener = listener
+    runCatching { pm.addThermalStatusListener(mainExecutor, listener) }
+    onHeat(pm.currentThermalStatus)
+}
 
     private fun onHeat(status: Int) {
         val cap = VideoPlans.thermalCap(status)
@@ -3425,7 +3428,12 @@ class CarLifeService : Service() {
         usbAsk?.let { runCatching { unregisterReceiver(it) } }
         usbAsk = null
         testCableServer?.let { runCatching { it.close() } }
-        testCableServer = null
+        if (Build.VERSION.SDK_INT >= 29) {
+    val listener = heatListener as? PowerManager.OnThermalStatusChangedListener
+    if (listener != null) {
+        runCatching { getSystemService(PowerManager::class.java)?.removeThermalStatusListener(listener) }
+    }
+}
         testCable?.cancel()
         testCable = null
         progressJob?.cancel()
