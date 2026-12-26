@@ -9,18 +9,23 @@ import android.os.Build
 import app.ft.core.DiagLog
 import java.io.File
 
-/** Helpers for inspecting, launching settings for, and checking the local Android Auto installation. */
+/** Helpers for inspecting, launching settings for, and checking the local Android Auto (or AARE) installation. */
 object AaInstaller {
     private const val TAG = "AaSetup"
     const val GEARHEAD = "com.google.android.projection.gearhead"
+    const val AARE = "net.prototux.aare"
     private const val PLAY = "com.android.vending"
 
     private fun info(context: Context): ApplicationInfo? = runCatching {
         context.packageManager.getApplicationInfo(GEARHEAD, 0)
     }.getOrNull()
 
-    /** Returns true if the Android Auto (`gearhead`) package is installed on this device. */
-    fun installed(context: Context) = info(context) != null
+    private fun aareInstalled(context: Context): Boolean = runCatching {
+        context.packageManager.getApplicationInfo(AARE, 0)
+    }.isSuccess
+
+    /** Returns true if Android Auto (`gearhead`) or AARE (`net.prototux.aare`) is installed on this device. */
+    fun installed(context: Context) = info(context) != null || aareInstalled(context)
 
     /**
      * Probes whether something is already listening on loopback [port] by attempting an exclusive
@@ -43,14 +48,25 @@ object AaInstaller {
     }
 
     /** Returns true if [pkg] is an OS stub APK (version name contains "stub"). */
-    fun stub(context: Context, pkg: String = GEARHEAD): Boolean = runCatching {
-        context.packageManager.getPackageInfo(pkg, 0).versionName.orEmpty().contains("stub", ignoreCase = true)
-    }.getOrDefault(false)
+    fun stub(context: Context, pkg: String = GEARHEAD): Boolean {
+        if (pkg == GEARHEAD && info(context) == null && aareInstalled(context)) return false
+        return runCatching {
+            context.packageManager.getPackageInfo(pkg, 0).versionName.orEmpty().contains("stub", ignoreCase = true)
+        }.getOrDefault(false)
+    }
 
-    /** Resolves the configured AA server package if installed, falling back to [GEARHEAD]. */
+    /** Resolves the configured AA server package if installed, falling back to [GEARHEAD] or [AARE]. */
     fun settingsPackage(context: Context): String? {
         val wanted = app.ft.FTApp.instance.prefs.aaServerPackage
-        val pkg = if (wanted.isNotBlank() && wanted != GEARHEAD && runCatching { context.packageManager.getApplicationInfo(wanted, 0) }.isSuccess) wanted else GEARHEAD
+        val pkg = if (wanted.isNotBlank() && wanted != GEARHEAD && runCatching { context.packageManager.getApplicationInfo(wanted, 0) }.isSuccess) {
+            wanted
+        } else if (info(context) != null) {
+            GEARHEAD
+        } else if (aareInstalled(context)) {
+            AARE
+        } else {
+            GEARHEAD
+        }
         return pkg.takeIf { runCatching { context.packageManager.getApplicationInfo(it, 0) }.isSuccess }
     }
 
@@ -61,19 +77,24 @@ object AaInstaller {
         return context.packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToString() ?: pkg
     }
 
-    /** Opens Android Auto's companion settings activity directly with `CLEAR_TOP`. */
-    internal fun openStarterSettings(context: Context): Boolean = runCatching {
-        context.startActivity(Intent().setClassName(GEARHEAD,
-            "com.google.android.projection.gearhead.companion.settings.DefaultSettingsActivity")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-    }.onSuccess {
-        app.ft.core.DiagLog.i("AA", "Opened Android Auto settings for accessibility starter")
-    }.onFailure {
-        app.ft.core.DiagLog.w("AA", "Could not open Android Auto settings for accessibility starter | error=${it.javaClass.simpleName} message=${it.message ?: "none"}")
-    }.isSuccess
+    /** Opens Android Auto's companion settings activity directly with `CLEAR_TOP` (or AARE if AA is absent). */
+    internal fun openStarterSettings(context: Context): Boolean {
+        if (info(context) == null && aareInstalled(context)) {
+            return openSettings(context)
+        }
+        return runCatching {
+            context.startActivity(Intent().setClassName(GEARHEAD,
+                "com.google.android.projection.gearhead.companion.settings.DefaultSettingsActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }.onSuccess {
+            app.ft.core.DiagLog.i("AA", "Opened Android Auto settings for accessibility starter")
+        }.onFailure {
+            app.ft.core.DiagLog.w("AA", "Could not open Android Auto settings for accessibility starter | error=${it.javaClass.simpleName} message=${it.message ?: "none"}")
+        }.isSuccess
+    }
 
     /**
-     * Opens the AA settings UI, optionally falling back to Android's app-details screen if the
+     * Opens the AA (or AARE) settings UI, optionally falling back to Android's app-details screen if the
      * settings activity cannot be launched directly.
      */
     fun openSettings(context: Context, fallback: Boolean = true): Boolean {
@@ -88,31 +109,37 @@ object AaInstaller {
         DiagLog.w(TAG, "Could not open Android Auto settings directly; opening system app details page instead | pkg=$pkg")
         runCatching {
             context.startActivity(
-                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$GEARHEAD"))
+                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }
         return false
     }
 
-    /** Returns the package name that installed Android Auto, or `null` if unavailable. */
-    fun installerOfAndroidAuto(context: Context): String? = runCatching {
-        if (Build.VERSION.SDK_INT >= 30) {
-            context.packageManager.getInstallSourceInfo(GEARHEAD).installingPackageName
-        } else {
-            @Suppress("DEPRECATION")
-            context.packageManager.getInstallerPackageName(GEARHEAD)
-        }
-    }.getOrNull()
+    /** Returns the package name that installed Android Auto (or AARE), or `null` if unavailable. */
+    fun installerOfAndroidAuto(context: Context): String? {
+        val pkg = if (info(context) != null) GEARHEAD else if (aareInstalled(context)) AARE else GEARHEAD
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= 30) {
+                context.packageManager.getInstallSourceInfo(pkg).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getInstallerPackageName(pkg)
+            }
+        }.getOrNull()
+    }
 
     /** Returns true if Android Auto was installed by this app's package. */
     fun weInstalledIt(context: Context): Boolean =
         installed(context) && installerOfAndroidAuto(context) == context.packageName
 
-    /** Returns Android Auto's installed `versionName`, or an empty string if unavailable. */
-    fun version(context: Context): String = runCatching {
-        context.packageManager.getPackageInfo(GEARHEAD, 0).versionName ?: ""
-    }.getOrDefault("")
+    /** Returns Android Auto's (or AARE's) installed `versionName`, or an empty string if unavailable. */
+    fun version(context: Context): String {
+        val pkg = if (info(context) != null) GEARHEAD else if (aareInstalled(context)) AARE else GEARHEAD
+        return runCatching {
+            context.packageManager.getPackageInfo(pkg, 0).versionName ?: ""
+        }.getOrDefault("")
+    }
 
     /** Opens Android Auto's listing in Google Play (or a browser if Play Store is absent). */
     fun openStore(context: Context) {
