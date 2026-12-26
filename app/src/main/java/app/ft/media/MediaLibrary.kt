@@ -4,7 +4,10 @@ import app.ft.FTApp
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Process
 import android.provider.MediaStore
@@ -58,14 +61,12 @@ object MediaLibrary {
         }, "FT-ArtAhead").apply { isDaemon = true }
     }
     private val queued = java.util.Collections.synchronizedSet(HashSet<String>())
-
     @Volatile var lastSongs: List<Track>? = null
         private set
     @Volatile var lastAlbums: List<Album>? = null
         private set
     @Volatile var lastVideos: List<Track>? = null
         private set
-
     private val chatFolders = listOf("whatsapp", "telegram")
 
     /** Returns `true` if [relativePath] belongs to a messaging app folder (WhatsApp/Telegram). */
@@ -77,10 +78,16 @@ object MediaLibrary {
     /** Queries up to 5,000 music tracks from [MediaStore], optionally filtering out [chatAudio]. */
     suspend fun songs(context: Context, hideChats: Boolean = FTApp.instance.prefs.hideChatAudio): List<Track> = withContext(Dispatchers.IO) {
         val out = ArrayList<Track>()
+        val pathCol = if (Build.VERSION.SDK_INT >= 29) {
+            MediaStore.Audio.Media.RELATIVE_PATH
+        } else {
+            @Suppress("DEPRECATION")
+            MediaStore.Audio.Media.DATA
+        }
         val cols = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.RELATIVE_PATH
+            pathCol
         )
         runCatching {
             context.contentResolver.query(
@@ -162,6 +169,71 @@ object MediaLibrary {
         out
     }
 
+    private fun scaleIfNeeded(bitmap: Bitmap, maxSize: Int): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (maxSize <= 0 || longest <= maxSize) return bitmap
+        val ratio = maxSize.toFloat() / longest.toFloat()
+        val w = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val h = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, w, h, true).also {
+            if (it !== bitmap) bitmap.recycle()
+        }
+    }
+
+    private fun loadThumbCompat(context: Context, uri: Uri, size: Int, signal: CancellationSignal?): Bitmap? {
+        if (Build.VERSION.SDK_INT >= 29) {
+            return runCatching { context.contentResolver.loadThumbnail(uri, Size(size, size), signal) }.getOrNull()
+        }
+        val uriText = uri.toString()
+        val raw: Bitmap? = when {
+            uriText.contains("/video/") -> {
+                val id = runCatching { ContentUris.parseId(uri) }.getOrNull()
+                @Suppress("DEPRECATION")
+                val cached = if (id != null) {
+                    runCatching {
+                        MediaStore.Video.Thumbnails.getThumbnail(
+                            context.contentResolver,
+                            id,
+                            MediaStore.Video.Thumbnails.MINI_KIND,
+                            null
+                        )
+                    }.getOrNull()
+                } else null
+                cached ?: runCatching {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            ?: retriever.frameAtTime
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }.getOrNull()
+            }
+            uriText.contains("/audio/albums/") -> {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+            uriText.contains("/audio/") -> {
+                runCatching {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        val bytes = retriever.embeddedPicture
+                        if (bytes != null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }.getOrNull()
+            }
+            else -> runCatching {
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+        }
+        return raw?.let { runCatching { scaleIfNeeded(it, size) }.getOrDefault(it) }
+    }
+
     /** Loads and caches a square thumbnail of [size] px for [uri], supporting coroutine cancellation. */
     suspend fun thumbnail(context: Context, uri: Uri, size: Int): Bitmap? {
         val key = "$uri@$size"
@@ -171,7 +243,7 @@ object MediaLibrary {
             val signal = CancellationSignal()
             val task = loader.submit {
                 if (!cont.isActive) return@submit
-                val b = art.get(key) ?: runCatching { context.contentResolver.loadThumbnail(uri, Size(size, size), signal) }.getOrNull()
+                val b = art.get(key) ?: loadThumbCompat(context, uri, size, signal)
                 if (b != null) art.put(key, b) else if (!signal.isCanceled) synchronized(missing) { missing += key }
                 cont.resume(b)
             }
@@ -190,7 +262,7 @@ object MediaLibrary {
             ahead.execute {
                 try {
                     if (art.get(key) == null) {
-                        val b = runCatching { context.contentResolver.loadThumbnail(uri, Size(size, size), null) }.getOrNull()
+                        val b = loadThumbCompat(context, uri, size, null)
                         if (b != null) art.put(key, b) else synchronized(missing) { missing += key }
                     }
                 } finally {
